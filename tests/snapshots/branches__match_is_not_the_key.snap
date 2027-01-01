@@ -12,5 +12,5 @@ ship::config::wrong_key
    ·        ╰── not this one
  4 │ workflows:
    ╰────
-  help: the selector key is `branch`: write `- branch: release/*`.
-        `{{ match }}` is the template variable holding what the `*` captured.
+  help: the selector key is `branch`: write `- branch: release/*`. `{{ match
+        }}` is the template variable holding what the `*` captured.

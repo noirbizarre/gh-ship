@@ -20,7 +20,7 @@ use gh_ship::logger;
 use gh_ship::render;
 use gh_ship::style::Theme;
 
-use super::context::Context;
+use super::context::{Context, print_json};
 use super::short_sha;
 
 /// The reconstructed state of a release.
@@ -85,11 +85,7 @@ pub fn run(cli: &Cli, args: &StatusArgs, theme: Theme) -> Result<()> {
     let status = collect(&ctx)?;
 
     if args.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&status).expect("status output is always serialisable")
-        );
-        return Ok(());
+        return print_json(&status);
     }
 
     report(&status, theme);

@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use console_colors::ColorArgs;
 
 /// Default configuration path, relative to the repository root.
 pub const DEFAULT_CONFIG: &str = ".github/ship.yml";
@@ -36,6 +37,9 @@ pub struct Cli {
     /// Show error cause chains.
     #[arg(long, short, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
+
+    #[command(flatten)]
+    pub color: ColorArgs,
 
     #[command(subcommand)]
     pub command: Command,

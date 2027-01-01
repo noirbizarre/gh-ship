@@ -18,7 +18,9 @@ use gh_ship::logger;
 use gh_ship::render;
 use gh_ship::style::Theme;
 
-use super::context::{Context, print_rendered, report_nothing_to_release, run_workflow};
+use super::context::{
+    Context, print_json, print_rendered, report_nothing_to_release, run_workflow,
+};
 
 pub fn run(cli: &Cli, args: &PreviewArgs, theme: Theme) -> Result<()> {
     let ctx = Context::load(cli, args.base.base.as_deref(), theme)?;
@@ -58,11 +60,7 @@ pub fn run(cli: &Cli, args: &PreviewArgs, theme: Theme) -> Result<()> {
             }),
             artifact: &artifact,
         };
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&out).expect("preview output is always serialisable")
-        );
-        return Ok(());
+        return print_json(&out);
     }
 
     let Some(rendered) = rendered else {

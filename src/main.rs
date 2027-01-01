@@ -4,8 +4,8 @@
 
 use std::process::ExitCode;
 
-use clap::Parser;
-use miette::{MietteHandlerOpts, Result};
+use miette::Result;
+use miette_console::ConsoleHandler;
 
 use gh_ship::cli::{Cli, Command};
 use gh_ship::gh::run::RunError;
@@ -39,11 +39,18 @@ fn exit_code(report: &miette::Report) -> u8 {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let verbose = cli.verbose > 0 || std::env::var_os("RUST_BACKTRACE").is_some();
-    install_miette_hook(verbose);
+    // Rather than `Cli::parse()`: it also records `--color` or `--no-color`, so
+    // that help and argument errors follow the choice too.
+    let cli: Cli = console_colors::parse();
+    let theme = Theme::auto();
+    // The `init` prompts take their color from this `console` setting, whose
+    // own detection knows neither the flags nor `FORCE_COLOR`.
+    console::set_colors_enabled_stderr(theme.is_colored());
 
-    match run(cli) {
+    let verbose = cli.verbose > 0 || std::env::var_os("RUST_BACKTRACE").is_some();
+    install_diagnostic_handler(verbose, theme);
+
+    match run(cli, theme) {
         Ok(()) => ExitCode::from(exit::OK),
         Err(report) => {
             eprintln!("{report:?}");
@@ -52,27 +59,23 @@ fn main() -> ExitCode {
     }
 }
 
-/// Install miette's fancy diagnostic handler.
+/// Install the handler that renders miette's diagnostics.
 ///
 /// When `verbose` is set the renderer prints the full cause chain;
-/// otherwise it shows only the primary diagnostic. Colour is left to
-/// miette's own auto-detection so `NO_COLOR` / `TERM=dumb` keep
-/// producing plain ASCII for snapshots.
-fn install_miette_hook(verbose: bool) {
-    let _ = miette::set_hook(Box::new(move |_| {
-        let mut opts = MietteHandlerOpts::new();
-        opts = if verbose {
-            opts.with_cause_chain()
-        } else {
-            opts.without_cause_chain()
-        };
-        Box::new(opts.build())
-    }));
+/// otherwise it shows only the primary diagnostic. Color comes from the
+/// theme rather than the handler's own detection, which would leave
+/// reports plain in GitHub Actions while the lines around them are colored.
+fn install_diagnostic_handler(verbose: bool, theme: Theme) {
+    // Installing only fails when a handler already exists, and `main` calls
+    // this once, before any report is created.
+    let _ = ConsoleHandler::builder()
+        .causes(verbose)
+        .color(theme.is_colored())
+        .build()
+        .install();
 }
 
-fn run(cli: Cli) -> Result<()> {
-    let theme = Theme::auto();
-
+fn run(cli: Cli, theme: Theme) -> Result<()> {
     match &cli.command {
         Command::Run(args) => commands::run::run(&cli, args, theme),
         Command::Init(args) => commands::init::run(&cli, args, theme),

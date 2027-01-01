@@ -96,11 +96,17 @@ strip = true
 base64 = "0.23"
 boon = "0.6"
 clap = { version = "4", features = ["derive", "env"] }
+# `console` 0.16 is also what `demand` and the `console-*` crates style with.
+console = "0.16"
+# These three must share one console-colors minor version: each minor version
+# records `--color` separately, so a second one would ignore the flags.
+console-colors = { version = "0.3", features = ["clap"] }
+console-json = "0.3"
+miette-console = "0.3"
 demand = "2"
-miette = { version = "7", features = ["fancy"] }
+miette = "7"
 # `serde` turns the release artifact into the template context.
 minijinja = { version = "3", features = ["serde"] }
-owo-colors = "4"
 # GitHub only accepts RS256, which is RSA with PKCS#1 v1.5 padding.
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 serde = { version = "1", features = ["derive"] }
