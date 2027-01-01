@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use miette::Diagnostic;
+use minijinja::value::Serde;
 use thiserror::Error;
 
 use crate::config::{BranchRule, Config};
@@ -399,7 +400,7 @@ fn render_release_branch(
     // keyword, and `r#match =>` reads like a mistake somebody would
     // helpfully "fix".
     let vars = BTreeMap::from([("branch", branch), ("match", capture)]);
-    let value = minijinja::Value::from_serialize(&vars);
+    let value = minijinja::Value::from(Serde(&vars));
     Ok(render::render_template_with_help(
         "release_branch",
         template,

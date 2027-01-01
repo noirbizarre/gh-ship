@@ -13,6 +13,7 @@
 
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use minijinja::Environment;
+use minijinja::value::Serde;
 use thiserror::Error;
 
 use crate::artifact::Artifact;
@@ -121,7 +122,7 @@ fn assemble_body(header: Option<&str>, notes: &str, footer: Option<&str>) -> Str
 fn context_for(artifact: &Artifact) -> minijinja::Value {
     // Serializing the artifact gives exactly the vocabulary documented
     // in the specification, with no translation layer to drift.
-    minijinja::Value::from_serialize(artifact)
+    minijinja::Value::from(Serde(artifact))
 }
 
 fn render_optional(

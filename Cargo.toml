@@ -98,14 +98,15 @@ boon = "0.6"
 clap = { version = "4", features = ["derive", "env"] }
 demand = "2"
 miette = { version = "7", features = ["fancy"] }
-# `custom_syntax` is what lets the workflow templates keep GitHub Actions'
-# `${{ }}` verbatim: see the delimiter note in src/templates.rs.
-minijinja = { version = "2", features = ["loader", "custom_syntax"] }
+# `serde` turns the release artifact into the template context.
+minijinja = { version = "3", features = ["serde"] }
 owo-colors = "4"
-rsa = { version = "0.9", features = ["sha2"] }
+# GitHub only accepts RS256, which is RSA with PKCS#1 v1.5 padding.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_norway = "0.9"
+# `oid` puts the digest identifier in those signatures.
 sha2 = { version = "0.11", features = ["oid"] }
 strsim = "0.11"
 tempfile = "3"
@@ -113,13 +114,9 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+# Integration tests can also use everything in [dependencies].
 assert_cmd = "2"
-boon = "0.6"
-insta = { version = "1", features = ["filters", "json"] }
-predicates = "3"
-serde_json = "1"
-serde_norway = "0.9"
-tempfile = "3"
+insta = { version = "1", features = ["filters"] }
 
 [[bin]]
 name = "gh-ship"
