@@ -93,7 +93,7 @@ url_api = "https://api.github.com/repos/cargo-bins/cargo-binstall/releases/asset
 provenance = "github-attestations"
 
 [[tools."cargo:cargo-insta"]]
-version = "1.43.0"
+version = "1.49.0"
 backend = "cargo:cargo-insta"
 
 [[tools."cargo:cargo-llvm-cov"]]
@@ -109,7 +109,7 @@ version = "0.21.0"
 backend = "cargo:git-tpl"
 
 [[tools."cargo:resvg"]]
-version = "0.47.0"
+version = "0.51.0"
 backend = "cargo:resvg"
 
 [[tools.git-cliff]]
