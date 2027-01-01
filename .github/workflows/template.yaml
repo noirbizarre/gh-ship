@@ -25,6 +25,9 @@ concurrency:
   group: template
   cancel-in-progress: false
 
+env:
+  MISE_NO_HOOKS: "1"
+
 jobs:
   drift:
     name: 🔄 Drift
@@ -38,7 +41,7 @@ jobs:
           persist-credentials: false
 
       # git-tpl comes from mise.toml, pinned and provenance-verified.
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
         with:
           cache: true
 

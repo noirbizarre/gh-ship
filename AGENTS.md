@@ -37,8 +37,9 @@ renders diagnostics at the binary edge.
 says what. Ideally naming the failure it prevents. A comment that restates the
 code is worse than none.
 
-**Errors are typed and actionable.** `thiserror` for the library, `miette` at
-the binary edge. A diagnostic must carry the two things the user does not
+**Errors are typed and actionable.** `thiserror` and `miette`'s `Diagnostic` for the
+library, `miette-console` to render at the binary edge.
+`console-colors` decides when to color. A diagnostic must carry the two things the user does not
 already know: what specifically failed, and what to do about it. Diagnostic
 codes are `gh_ship::<module>::<kind>`, and a code is a public identifier
 users grep for — renaming one is a breaking change.
@@ -48,7 +49,7 @@ users grep for — renaming one is a breaking change.
 
 ## Commits
 
-Conventional Commits, enforced by commitlint on `commit-msg`. The type becomes a
+Conventional Commits, enforced by Commitizen with Emotional on `commit-msg`. The type becomes a
 changelog heading, so choose it as if someone will read it in release notes —
 because they will.
 
@@ -60,18 +61,17 @@ derives the version from the commit history, `prepare-release` applies it, and
 
 ## Before you push
 
-```sh
-mise run ci
-```
-
-Formatting, Clippy, spelling, workflow and Markdown linting, tests and the documentation build. Same as CI.
+Follow [CONTRIBUTING.md's validation guidance](CONTRIBUTING.md#before-you-push)
+to choose checks relevant to the change and report any skipped checks in your
+handoff or PR description.
 
 ## This repository is generated from a template
 
 The toolchain, hooks, CI and release workflows come from
-[rust.tpl](https://github.com/noirbizarre/rust.tpl) and are updated with
-`git tpl update`. Files carrying template-owned content end with a
-`# --- project-specific ---` marker: add below it, never above.
+[rust.tpl](https://github.com/noirbizarre/rust.tpl). `mise tpl:update` fetches the
+latest render and `mise tpl:merge` applies it. Files carrying template-owned content end with
+project-specific section markers: add below them. Global mise tools instead go
+between the begin/end project-specific tools markers inside `[tools]`.
 
 Changing template-owned content here fixes it in one repository. Changing it in
 the template fixes it in all of them — prefer that.
