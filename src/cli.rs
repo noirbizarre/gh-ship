@@ -6,11 +6,22 @@
 
 use std::path::PathBuf;
 
+use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{Parser, Subcommand};
 use console_colors::ColorArgs;
 
 /// Default configuration path, relative to the repository root.
 pub const DEFAULT_CONFIG: &str = ".github/ship.yml";
+
+/// The colors of `--help`. Clap's defaults are only bold and underlined.
+///
+/// ANSI palette colors rather than RGB, so they follow the terminal's theme.
+/// Errors keep clap's own colors.
+const STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
+    .usage(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
+    .literal(AnsiColor::Cyan.on_default().effects(Effects::BOLD))
+    .placeholder(AnsiColor::Magenta.on_default());
 
 /// The GitHub Release Orchestrator.
 #[derive(Debug, Parser)]
@@ -22,7 +33,10 @@ pub const DEFAULT_CONFIG: &str = ".github/ship.yml";
     long_about = "gh ship orchestrates the GitHub Release lifecycle around workflows you already own.\n\n\
                   It never bumps versions, never writes changelogs, and never runs your release logic.\n\
                   Your GitHub Actions workflows do that, and hand back a `ship.release.json` artifact.",
-    disable_help_subcommand = true
+    disable_help_subcommand = true,
+    styles = STYLES,
+    // `wrap_help` follows the terminal's width; very long lines are hard to read.
+    max_term_width = 100
 )]
 pub struct Cli {
     /// Path to the configuration file.

@@ -95,7 +95,7 @@ strip = true
 [dependencies]
 base64 = "0.23"
 boon = "0.6"
-clap = { version = "4", features = ["derive", "env"] }
+clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 # `console` 0.16 is also what `demand` and the `console-*` crates style with.
 console = "0.16"
 # These three must share one console-colors minor version: each minor version

@@ -96,3 +96,22 @@ fn redirected_json_is_compact_and_never_colored() {
         serde_json::from_str::<serde_json::Value>(&out.stdout).expect("valid JSON");
     }
 }
+
+/// Clap's default help is only bold and underlined, which looks uncolored.
+#[test]
+fn help_is_colored_for_every_command() {
+    for args in [&["--help"][..], &["prepare", "--help"]] {
+        let help = |flag: &str| {
+            let mut cmd = ship();
+            cmd.env_remove("NO_COLOR");
+            Outcome::run(cmd.arg(flag).args(args)).stdout
+        };
+        // Bold yellow headings.
+        assert!(
+            help("--color").contains("\u{1b}[1m\u{1b}[33mOptions:"),
+            "{}",
+            help("--color")
+        );
+        assert!(!is_colored(&help("--no-color")));
+    }
+}
