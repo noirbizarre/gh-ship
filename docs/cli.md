@@ -11,6 +11,7 @@ gh ship <COMMAND>
 | `-c`, `--config <PATH>` | `SHIP_CONFIG` | Config path. Default `.github/ship.yml`. |
 | `-R`, `--repo <OWNER/REPO>` | `SHIP_REPO` | Target repository. Defaults to the current one. |
 | `-v`, `--verbose` | | Show error cause chains. |
+| `--color`, `--no-color` | | Force [colour](#colour) on or off. |
 
 ## Choosing the release line
 
@@ -157,24 +158,35 @@ so the error tells you to wait instead of spending the budget for nothing.
 
 ## Colour
 
-gh-ship colours its output when it believes something will render it, following
-the same variables as `gh` itself — there is no `--color` flag.
+Every command accepts `--color` and `--no-color`, before or after the command name. Giving both is an error.
 
-| Variable | Effect |
+| Option | Effect |
 |---|---|
-| `NO_COLOR` | Set to anything non-empty, colour is off. Wins over everything else. |
+| `--color` | Colour on, even without a terminal. |
+| `--no-color` | Colour off. |
+
+Without either option, the first matching rule decides. An empty variable counts as unset.
+
+| Rule | Effect |
+|---|---|
+| `NO_COLOR` is set | Colour off. |
+| `FORCE_COLOR` is set | Colour off for `0` or `false`, on for anything else. |
+| `CLICOLOR_FORCE` is set to anything but `0` | Colour on. |
 | `CLICOLOR=0` | Colour off. |
-| `CLICOLOR_FORCE` | Set to anything but `0`, colour on even without a terminal. |
-| `TERM=dumb` | Colour off, unless `CLICOLOR_FORCE` overrides it. |
+| `GITHUB_ACTIONS=true` and stderr is not a terminal | Colour on. |
+| stderr is a terminal that supports colour | Colour on. |
 
-Otherwise gh-ship colours its output when stderr is a terminal, **or when
-`GITHUB_ACTIONS=true`**. Actions gives every process a pipe rather than a
-terminal but renders ANSI in its logs, so workflow output is coloured without
-any configuration.
+GitHub Actions gives every process a pipe rather than a terminal but renders ANSI in its logs,
+so workflow output is coloured without any configuration.
+Help and argument errors do not follow that rule:
+they stay plain in workflow logs unless an option or a variable asks for colour.
 
-Only the human-readable output on stderr is ever coloured. Stdout carries the
-machine-readable payloads — `--json`, and the rendered PR body from
-`gh ship preview` — and is never coloured, so it stays safe to pipe.
+These rules cover the human-readable output on stderr: progress, prompts and error reports.
+Stdout carries the machine-readable payloads and stays safe to pipe:
+
+- `--json` is indented, and coloured by the same options and variables, when stdout is a terminal.
+  When it is piped or redirected, it is compact and never coloured, even with `--color`.
+- The rendered PR body from `gh ship preview` is never coloured.
 
 ## Exit codes
 
@@ -261,7 +273,7 @@ and renders the PR: the body on stdout, the title, labels and rules on stderr. S
 
 | Option | Meaning |
 |---|---|
-| `--json` | Emit the artifact and rendered PR as JSON. |
+| `--json` | Emit the artifact and rendered PR as JSON, [compact when piped](#colour). |
 
 ---
 
@@ -357,7 +369,7 @@ embedded in the PR body — so the answer is the same on any machine.
 
 | Option | Meaning |
 |---|---|
-| `--json` | Emit machine-readable JSON. |
+| `--json` | Emit machine-readable JSON, [compact when piped](#colour). |
 
 ---
 

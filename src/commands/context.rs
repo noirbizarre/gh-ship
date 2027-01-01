@@ -7,9 +7,11 @@
 //! validate.
 
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::PathBuf;
 
 use miette::{Diagnostic, Result};
+use serde::Serialize;
 use thiserror::Error;
 
 use gh_ship::artifact::validate;
@@ -434,4 +436,25 @@ pub fn print_rendered(theme: Theme, title: &str, body: &str, labels: &[String]) 
     println!("{body}");
     eprintln!();
     eprintln!("{}", logger::rule(theme, "end"));
+}
+
+/// Stdout could not take the `--json` payload.
+#[derive(Debug, Error, Diagnostic)]
+#[error("could not write the JSON output: {0}")]
+#[diagnostic(
+    code(ship::output::json),
+    help("check that the file or program receiving the output is still writable")
+)]
+struct JsonOutputError(#[source] std::io::Error);
+
+/// Print the payload of a `--json` flag to stdout.
+///
+/// Indented, and colored when allowed, in a terminal. Compact and always plain
+/// when redirected, whatever the color settings say, so it stays safe to parse.
+pub fn print_json(value: &impl Serialize) -> Result<()> {
+    console_json::write_json_stdout(value)
+        .map_err(std::io::Error::other)
+        // The writer leaves the last newline to its caller.
+        .and_then(|()| writeln!(std::io::stdout()))
+        .map_err(|error| JsonOutputError(error).into())
 }

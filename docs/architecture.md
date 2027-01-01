@@ -281,11 +281,13 @@ not just what happened.
 | `clap` | CLI |
 | `serde`, `serde_json`, `serde_norway` | JSON and YAML |
 | `boon` | JSON Schema 2020-12 |
-| `miette`, `thiserror` | diagnostics |
+| `miette`, `miette-console`, `thiserror` | diagnostics |
 | `minijinja` | PR templating |
 | `demand` | `init` prompts |
 | `uuid` | staging branch tokens |
-| `owo-colors`, `strsim` | output and "did you mean?" |
+| `console`, `console-colors` | styled output and the decision to color it |
+| `console-json` | `--json` output |
+| `strsim` | "did you mean?" |
 
 No async runtime. The work is dominated by waiting on GitHub, and a synchronous
 poll loop expresses that more honestly than an executor would.

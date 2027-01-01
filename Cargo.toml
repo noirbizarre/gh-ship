@@ -1,15 +1,15 @@
 # gh-ship — The GitHub Release Orchestrator — a gh CLI extension that orchestrates Release PRs and GitHub Actions release workflows
 #
-# Single crate, library + binary. The library (`src/lib.rs`) holds the engine;
-# the binary (`src/main.rs`) is a thin CLI over it, so integration tests can
-# exercise either. Cargo discovers both targets on its own.
+# Single crate, library (`src/lib.rs`) + binary (`src/main.rs`). Cargo discovers
+# both targets automatically. Runtime module ownership belongs to the project;
+# this manifest does not require the binary to delegate to the library.
 
 [package]
 name = "gh-ship"
 version = "0.6.0"
 edition = "2024"
-# The MSRV. Checked by the MSRV job in ci.yaml, which greps this very line — keep it
-# a plain literal. `rust-toolchain.toml` separately pins the channel to develop
+# The MSRV. Read as TOML by the MSRV job in ci.yaml.
+# `rust-toolchain.toml` separately pins the channel to develop
 # against; the two answer different questions.
 rust-version = "1.88"
 license = "MIT"
@@ -19,7 +19,6 @@ license = "MIT"
 # on, the PKGBUILD's `# Maintainer:` line.
 description = "The GitHub Release Orchestrator — a gh CLI extension that orchestrates Release PRs and GitHub Actions release workflows"
 repository = "https://github.com/noirbizarre/gh-ship"
-homepage = "https://noirbizarre.github.io/gh-ship/"
 documentation = "https://noirbizarre.github.io/gh-ship/"
 readme = "README.md"
 keywords = ["github", "release", "gh-extension", "cli", "release-automation"]
@@ -40,8 +39,9 @@ default-run = "gh-ship"
 # is mapped by hand, from that same catalogue — one override per selected
 # target, so this list never drifts from the publish matrix.
 #
-# `pkg-fmt = "bin"`: the publish workflow uploads the raw executable, not an
-# archive — see publish-release.yaml's "Stage the asset" step.
+# `pkg-fmt = "bin"`: these URLs point at the raw executables the publish workflow
+# uploads, not at a release archive — see publish-release.yaml's "Build and stage
+# the asset" step.
 [package.metadata.binstall]
 pkg-fmt = "bin"
 
@@ -62,6 +62,14 @@ pkg-url = "{ repo }/releases/download/{ version }/gh-ship_{ version }_darwin-arm
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-url = "{ repo }/releases/download/{ version }/gh-ship_{ version }_windows-amd64.exe"
+
+# Keep line-number backtraces without full debugger information, reducing
+# compilation IO, link time and the size of dev/test outputs.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
 
 [profile.release]
 # Release binaries are cross-compiled once per tag and downloaded many times, so
@@ -87,17 +95,24 @@ strip = true
 [dependencies]
 base64 = "0.23"
 boon = "0.6"
-clap = { version = "4", features = ["derive", "env"] }
+clap = { version = "4", features = ["derive", "env", "wrap_help"] }
+# `console` 0.16 is also what `demand` and the `console-*` crates style with.
+console = "0.16"
+# These three must share one console-colors minor version: each minor version
+# records `--color` separately, so a second one would ignore the flags.
+console-colors = { version = "0.3", features = ["clap"] }
+console-json = "0.3"
+miette-console = "0.3"
 demand = "2"
-miette = { version = "7", features = ["fancy"] }
-# `custom_syntax` is what lets the workflow templates keep GitHub Actions'
-# `${{ }}` verbatim: see the delimiter note in src/templates.rs.
-minijinja = { version = "2", features = ["loader", "custom_syntax"] }
-owo-colors = "4"
-rsa = { version = "0.9", features = ["sha2"] }
+miette = "7"
+# `serde` turns the release artifact into the template context.
+minijinja = { version = "3", features = ["serde"] }
+# GitHub only accepts RS256, which is RSA with PKCS#1 v1.5 padding.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_norway = "0.9"
+# `oid` puts the digest identifier in those signatures.
 sha2 = { version = "0.11", features = ["oid"] }
 strsim = "0.11"
 tempfile = "3"
@@ -105,13 +120,9 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+# Integration tests can also use everything in [dependencies].
 assert_cmd = "2"
-boon = "0.6"
-insta = { version = "1", features = ["filters", "json"] }
-predicates = "3"
-serde_json = "1"
-serde_norway = "0.9"
-tempfile = "3"
+insta = { version = "1", features = ["filters"] }
 
 [[bin]]
 name = "gh-ship"

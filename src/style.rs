@@ -11,9 +11,10 @@
 //! file. This matters because `gh ship` spends most of its time waiting
 //! on GitHub Actions, and those waits are logged, not animated.
 
-use std::io::IsTerminal;
+use std::ffi::OsStr;
 
-use owo_colors::{OwoColorize, Style};
+use console::Style;
+use console_colors::{ColorSupport, Source, Stream, detect_stream};
 
 /// Visual theme for log output.
 ///
@@ -28,7 +29,7 @@ pub struct Theme {
 impl Theme {
     /// A theme that emits plain ASCII only.
     ///
-    /// This is what tests and `NO_COLOR` runs use. The output is
+    /// This is what tests, `--no-color` and `NO_COLOR` runs use. The output is
     /// byte-for-byte stable and safe to embed in golden files.
     pub const fn plain() -> Self {
         Self { colored: false }
@@ -39,19 +40,16 @@ impl Theme {
         Self { colored: true }
     }
 
-    /// Pick a theme automatically from the environment.
+    /// Pick a theme from `--color` / `--no-color` and the environment.
     ///
-    /// See [`decide`] for the precedence, which this only feeds.
+    /// See [`has_color`] for the rules. The flags only count once
+    /// `console_colors::parse` has recorded them, so call this after it.
     pub fn auto() -> Self {
-        let var = |name: &str| std::env::var(name).ok();
         Self {
-            colored: decide(
-                var("NO_COLOR").as_deref(),
-                var("CLICOLOR").as_deref(),
-                var("CLICOLOR_FORCE").as_deref(),
-                var("TERM").as_deref(),
-                var("GITHUB_ACTIONS").as_deref(),
-                std::io::stderr().is_terminal(),
+            colored: has_color(
+                // Every human-facing line goes to stderr; stdout is for payloads.
+                detect_stream(Stream::Stderr),
+                std::env::var_os("GITHUB_ACTIONS").as_deref(),
             ),
         }
     }
@@ -63,7 +61,9 @@ impl Theme {
 
     fn paint(self, s: &str, style: Style) -> String {
         if self.colored {
-            s.style(style).to_string()
+            // `console` otherwise checks stdout, which is usually the wrong
+            // stream here, and the theme has already decided.
+            style.force_styling(true).apply_to(s).to_string()
         } else {
             s.to_string()
         }
@@ -73,7 +73,7 @@ impl Theme {
 
     /// Dimmed text — separators and ancillary detail.
     pub fn dim(self, s: &str) -> String {
-        self.paint(s, Style::new().dimmed())
+        self.paint(s, Style::new().dim())
     }
 
     /// A subject being acted on (workflow name, branch, tag) — bold.
@@ -103,80 +103,35 @@ impl Theme {
 
     /// Skipped / no-op — dimmed.
     pub fn skipped(self, s: &str) -> String {
-        self.paint(s, Style::new().dimmed())
+        self.paint(s, Style::new().dim())
     }
 
     /// A URL — underlined so it stands out as clickable.
     pub fn url(self, s: &str) -> String {
-        self.paint(s, Style::new().blue().underline())
+        self.paint(s, Style::new().blue().underlined())
     }
 
     /// A field key in a key/value listing — dimmed.
     pub fn key(self, s: &str) -> String {
-        self.paint(s, Style::new().dimmed())
+        self.paint(s, Style::new().dim())
     }
 }
 
 /// Decide whether to emit ANSI escapes.
 ///
-/// Pure, and takes its inputs rather than reading them, so every rule below can
-/// be tested exhaustively. Environment variables are process-global and Rust
-/// runs tests in parallel, so a test that sets one races every other test in the
-/// binary — this keeps that hazard out of the suite entirely.
+/// `console-colors` applies the flags, the environment variables and the
+/// terminal detection. This adds one rule: a stream that is plain only because
+/// it is not a terminal is colored in GitHub Actions, which gives every process
+/// a pipe but renders ANSI in its logs.
 ///
-/// Precedence, highest first:
-///
-/// | # | Condition | Result |
-/// |---|---|---|
-/// | 1 | `NO_COLOR` set and non-empty | off |
-/// | 2 | `CLICOLOR=0` | off |
-/// | 3 | `CLICOLOR_FORCE` set and not `0` | on |
-/// | 4 | `TERM=dumb` | off |
-/// | 5 | `GITHUB_ACTIONS=true` | on |
-/// | 6 | stderr is a terminal | on |
-/// | 7 | otherwise | off |
-///
-/// `NO_COLOR` leads because <https://no-color.org> requires it to.
-///
-/// `CLICOLOR_FORCE` deliberately outranks `TERM=dumb`: overriding a terminal
-/// that claims it cannot render escapes is the entire purpose of a force switch.
-///
-/// Rule 5 exists because GitHub Actions renders ANSI in its logs while giving
-/// every process a pipe rather than a terminal, so rule 6 alone would leave
-/// every workflow monochrome. `GITHUB_ACTIONS` specifically, not a generic `CI`:
-/// plenty of CI systems capture output that no one will ever render.
-fn decide(
-    no_color: Option<&str>,
-    clicolor: Option<&str>,
-    clicolor_force: Option<&str>,
-    term: Option<&str>,
-    github_actions: Option<&str>,
-    is_tty: bool,
-) -> bool {
-    // An empty value means "not set" — that is how an unset variable usually
-    // reaches a child process through a shell.
-    fn set(v: Option<&str>) -> Option<&str> {
-        v.filter(|s| !s.is_empty())
-    }
-
-    if set(no_color).is_some() {
-        return false;
-    }
-    if set(clicolor) == Some("0") {
-        return false;
-    }
-    if let Some(force) = set(clicolor_force)
-        && force != "0"
-    {
-        return true;
-    }
-    if term == Some("dumb") {
-        return false;
-    }
-    if set(github_actions) == Some("true") {
-        return true;
-    }
-    is_tty
+/// Checking [`Source::NotATerminal`] is what keeps explicit settings in charge:
+/// `--no-color`, `NO_COLOR`, `FORCE_COLOR=0` and `CLICOLOR=0` report another
+/// source. `GITHUB_ACTIONS` specifically, not a generic `CI`: plenty of CI
+/// systems capture output that no one will ever render.
+fn has_color(support: ColorSupport, github_actions: Option<&OsStr>) -> bool {
+    support.has_color()
+        || (support.source() == Source::NotATerminal
+            && github_actions.is_some_and(|value| value == "true"))
 }
 
 impl Default for Theme {
@@ -187,6 +142,8 @@ impl Default for Theme {
 
 #[cfg(test)]
 mod tests {
+    use console_colors::{ColorChoice, Context, detect_with};
+
     use super::*;
 
     #[test]
@@ -221,158 +178,57 @@ mod tests {
         assert_ne!(t.dim("x"), t.subject("x"));
     }
 
-    // --- colour precedence -------------------------------------------------
+    // --- GitHub Actions ----------------------------------------------------
     //
-    // `decide` takes its inputs rather than reading the environment, so these
-    // exercise every rule without a single `set_var` — which would race the
-    // rest of the suite, since environment variables are process-global and
-    // tests run in parallel.
+    // `console-colors` tests its own precedence. These cover the rule added on
+    // top of it, and describe the environment with a `Context` because setting
+    // real variables would race the rest of the suite.
 
-    /// Argument order is easy to get wrong with six positional parameters.
-    #[derive(Default)]
-    struct Env<'a> {
-        no_color: Option<&'a str>,
-        clicolor: Option<&'a str>,
-        clicolor_force: Option<&'a str>,
-        term: Option<&'a str>,
-        github_actions: Option<&'a str>,
-        tty: bool,
+    fn in_actions(context: Context) -> bool {
+        has_color(detect_with(&context), Some(OsStr::new("true")))
     }
 
-    fn colour(env: Env) -> bool {
-        decide(
-            env.no_color,
-            env.clicolor,
-            env.clicolor_force,
-            env.term,
-            env.github_actions,
-            env.tty,
-        )
-    }
-
-    /// The reported bug: Actions gives every process a pipe, so TTY detection
-    /// alone left every workflow log monochrome.
+    /// Terminal detection alone would leave every workflow log monochrome.
     #[test]
-    fn github_actions_gets_colour_without_a_tty() {
-        assert!(colour(Env {
-            github_actions: Some("true"),
-            ..Default::default()
-        }));
+    fn github_actions_gets_color_without_a_terminal() {
+        assert!(in_actions(Context::new()));
+    }
+
+    #[test]
+    fn a_pipe_outside_github_actions_stays_plain() {
+        assert!(!has_color(detect_with(&Context::new()), None));
     }
 
     #[test]
     fn only_github_actions_set_to_true_counts() {
-        for value in ["false", "", "1", "yes"] {
+        for value in ["", "false", "1"] {
             assert!(
-                !colour(Env {
-                    github_actions: Some(value),
-                    ..Default::default()
-                }),
-                "GITHUB_ACTIONS={value:?} should not imply a rendering terminal"
+                !has_color(detect_with(&Context::new()), Some(OsStr::new(value))),
+                "GITHUB_ACTIONS={value:?} must not enable color"
             );
         }
     }
 
-    /// <https://no-color.org> requires this to win over everything.
-    #[test]
-    fn no_color_beats_every_other_signal() {
-        assert!(!colour(Env {
-            no_color: Some("1"),
-            clicolor_force: Some("1"),
-            github_actions: Some("true"),
-            tty: true,
-            ..Default::default()
-        }));
-    }
-
-    #[test]
-    fn an_empty_no_color_is_not_set() {
-        // Unset variables commonly reach a child process as empty strings.
-        assert!(colour(Env {
-            no_color: Some(""),
-            tty: true,
-            ..Default::default()
-        }));
-    }
-
-    #[test]
-    fn clicolor_force_enables_colour_without_a_tty() {
-        assert!(colour(Env {
-            clicolor_force: Some("1"),
-            ..Default::default()
-        }));
-    }
-
-    /// Overriding a terminal that claims it cannot render escapes is the whole
-    /// point of a force switch.
-    #[test]
-    fn clicolor_force_overrides_a_dumb_terminal() {
-        assert!(colour(Env {
-            clicolor_force: Some("1"),
-            term: Some("dumb"),
-            ..Default::default()
-        }));
-    }
-
-    #[test]
-    fn clicolor_force_zero_does_not_force() {
-        assert!(!colour(Env {
-            clicolor_force: Some("0"),
-            ..Default::default()
-        }));
-    }
-
-    #[test]
-    fn clicolor_zero_disables_colour_even_on_a_terminal() {
-        assert!(!colour(Env {
-            clicolor: Some("0"),
-            tty: true,
-            ..Default::default()
-        }));
-    }
-
-    #[test]
-    fn a_dumb_terminal_gets_no_colour() {
-        assert!(!colour(Env {
-            term: Some("dumb"),
-            tty: true,
-            ..Default::default()
-        }));
-        assert!(!colour(Env {
-            term: Some("dumb"),
-            github_actions: Some("true"),
-            ..Default::default()
-        }));
-    }
-
-    #[test]
-    fn falls_back_to_terminal_detection() {
-        assert!(colour(Env {
-            tty: true,
-            ..Default::default()
-        }));
-        assert!(!colour(Env::default()), "a pipe with no hints stays plain");
-    }
-
-    #[test]
-    fn a_normal_terminal_is_unaffected_by_term() {
-        assert!(colour(Env {
-            term: Some("xterm-256color"),
-            tty: true,
-            ..Default::default()
-        }));
-    }
-
     /// The integration harness sets `NO_COLOR=1`, and CI sets
-    /// `GITHUB_ACTIONS=true`. Without rule 1 outranking rule 5, every snapshot
-    /// would sprout escape codes the moment the suite ran in CI.
+    /// `GITHUB_ACTIONS=true`. If the latter won, every snapshot would sprout
+    /// escape codes the moment the suite ran in CI.
     #[test]
-    fn snapshots_stay_plain_when_the_suite_runs_in_actions() {
-        assert!(!colour(Env {
-            no_color: Some("1"),
-            term: Some("dumb"),
-            github_actions: Some("true"),
-            ..Default::default()
-        }));
+    fn every_explicit_opt_out_beats_github_actions() {
+        for (name, value) in [("NO_COLOR", "1"), ("FORCE_COLOR", "0"), ("CLICOLOR", "0")] {
+            assert!(
+                !in_actions(Context::new().var(name, value)),
+                "{name}={value} must disable color"
+            );
+        }
+        assert!(
+            !in_actions(Context::new().choice(ColorChoice::Never)),
+            "--no-color must disable color"
+        );
+    }
+
+    #[test]
+    fn a_color_terminal_gets_color_outside_github_actions() {
+        let context = Context::new().terminal(true).var("TERM", "xterm-256color");
+        assert!(has_color(detect_with(&context), None));
     }
 }

@@ -70,7 +70,7 @@ fn source(role: Role) -> &'static str {
 
 /// The environment the workflow templates are rendered in.
 ///
-/// Three settings are load-bearing, and one of them is the whole reason
+/// These settings are load-bearing, and the delimiters are the whole reason
 /// this is not a stock `Environment`.
 fn environment() -> Environment<'static> {
     let mut env = Environment::new();
@@ -89,6 +89,14 @@ fn environment() -> Environment<'static> {
     env.set_syntax(
         SyntaxConfig::builder()
             .variable_delimiters("{@", "@}")
+            // Without these, every `{% if %}` leaves behind the newline and
+            // the indentation of the line it occupied.
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            // MiniJinja drops one trailing newline by default; a workflow
+            // file ends with one, and `end-of-file-fixer` would put it back on
+            // every commit.
+            .keep_trailing_newline(true)
             .build()
             .expect("the delimiters are a literal, valid pair"),
     );
@@ -96,16 +104,6 @@ fn environment() -> Environment<'static> {
     // A condition on a name that does not exist is a bug in a template we
     // ship. Fail the test suite rather than silently take the else branch.
     env.set_undefined_behavior(UndefinedBehavior::Strict);
-
-    // Without these, every `{% if %}` leaves behind the newline and the
-    // indentation of the line it occupied.
-    env.set_trim_blocks(true);
-    env.set_lstrip_blocks(true);
-
-    // MiniJinja drops one trailing newline by default; a workflow file
-    // ends with one, and `end-of-file-fixer` would put it back on every
-    // commit.
-    env.set_keep_trailing_newline(true);
 
     env
 }

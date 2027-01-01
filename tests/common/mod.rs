@@ -171,6 +171,10 @@ const SCRUBBED: &[&str] = &[
     "GH_ENTERPRISE_TOKEN",
     "GITHUB_REPOSITORY",
     "RUST_BACKTRACE",
+    // `NO_COLOR` already outranks these, but the color tests remove it.
+    "FORCE_COLOR",
+    "CLICOLOR",
+    "CLICOLOR_FORCE",
     "GITHUB_ACTIONS",
     "GITHUB_EVENT_NAME",
     "GITHUB_EVENT_PATH",

@@ -1,4 +1,5 @@
-# git-tpl — https://noirbizarre.github.io/git-tpl/configuration/
+#:schema https://noirbizarre.github.io/git-tpl/project.schema.json
+# git-tpl — https://noirbizarre.github.io/git-tpl/reference/configuration/
 #
 # This file is versioned with the project. Edit an answer and run
 # `git tpl update` to re-render the template with it.
@@ -10,22 +11,36 @@ source = "https://github.com/noirbizarre/rust.tpl"
 archive = false
 aur = false
 author = "Axel H. <noirbizarre@gmail.com>"
+bin_feature = ""
 bin_name = "gh-ship"
-categories = "command-line-utilities,development-tools"
+categories = [
+    "command-line-utilities",
+    "development-tools",
+]
 copyright_holder = "Axel H."
-copyright_year = 2026
+copyright_year = "2026"
 crate = "gh-ship"
 description = "The GitHub Release Orchestrator — a gh CLI extension that orchestrates Release PRs and GitHub Actions release workflows"
 docs = true
 docs_accent = "indigo"
+gh_ship_token_mode = "app"
 homebrew = false
+insta = true
 keywords = "github,release,gh-extension,cli,release-automation"
-kind = "library-and-binary"
+kind = "library+binary"
+logos = ["wordmark", "icon"]
 man_pages = false
+mbx = false
 msrv = true
 msrv_version = "1.88"
 owner = "noirbizarre"
+platforms = [
+    "linux",
+    "macos",
+    "windows",
+]
 publish = false
+rolling_prerelease = false
 service = false
 targets = [
     "x86_64-unknown-linux-gnu",

@@ -21,14 +21,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
-// RSA 0.9 requires the digest traits from its compatible SHA-256 version.
-use rsa::sha2::Sha256;
 use rsa::signature::{SignatureEncoding, Signer};
 use serde::Deserialize;
+use sha2::Sha256;
 
 use super::cli::GhError;
 
@@ -354,7 +353,10 @@ pub(crate) fn sign_jwt(client_id: &str, private_key: &str, now: u64) -> Result<S
     .map_err(|e| app_error(&format!("could not encode the JWT claims: {e}"), None))?;
     let message = format!("{header}.{}", URL_SAFE_NO_PAD.encode(claims));
 
-    let signature = SigningKey::<Sha256>::new(key).sign(message.as_bytes());
+    let signature = SigningKey::<Sha256>::new(key)
+        // Not `sign`, which panics when the system cannot provide random bytes.
+        .try_sign(message.as_bytes())
+        .map_err(|e| app_error(&format!("could not sign the JWT: {e}"), None))?;
     Ok(format!(
         "{message}.{}",
         URL_SAFE_NO_PAD.encode(signature.to_bytes())
@@ -365,15 +367,15 @@ pub(crate) fn sign_jwt(client_id: &str, private_key: &str, now: u64) -> Result<S
 ///
 /// Secrets stored on one line often carry a literal `\n` where a newline
 /// belongs, so that is accepted too.
-fn parse_key(pem: &str) -> Result<RsaPrivateKey, GhError> {
+fn parse_key(pem: &str) -> Result<PrivateKey, GhError> {
     let pem = if pem.contains('\n') {
         pem.trim().to_string()
     } else {
         pem.trim().replace("\\n", "\n")
     };
 
-    RsaPrivateKey::from_pkcs1_pem(&pem)
-        .or_else(|_| RsaPrivateKey::from_pkcs8_pem(&pem))
+    PrivateKey::from_pkcs1_pem(&pem)
+        .or_else(|_| PrivateKey::from_pkcs8_pem(&pem))
         .map_err(|_| {
             app_error(
                 "SHIP_APP_PRIVATE_KEY is not a valid RSA private key in PEM format",
@@ -388,7 +390,7 @@ fn parse_key(pem: &str) -> Result<RsaPrivateKey, GhError> {
 
 #[cfg(test)]
 mod tests {
-    use rsa::RsaPublicKey;
+    use rsa::PublicKey;
     use rsa::pkcs1v15::{Signature, VerifyingKey};
     use rsa::signature::Verifier;
 
@@ -426,7 +428,7 @@ mod tests {
         let jwt = sign_jwt("Iv1.abc", PKCS1, 1_000_000).unwrap();
         let (message, signature) = jwt.rsplit_once('.').unwrap();
 
-        let public = RsaPublicKey::from(&parse_key(PKCS1).unwrap());
+        let public = PublicKey::from(&parse_key(PKCS1).unwrap());
         let signature =
             Signature::try_from(URL_SAFE_NO_PAD.decode(signature).unwrap().as_slice()).unwrap();
         VerifyingKey::<Sha256>::new(public)
