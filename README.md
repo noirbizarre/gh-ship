@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="docs/images/icon.svg" alt="gh-ship" width="160">
+  <img src="docs/images/logo.svg" alt="gh-ship">
 </p>
-
-<h1 align="center">gh-ship</h1>
 
 <p align="center"><strong>The GitHub Release Orchestrator — a gh CLI extension that orchestrates Release PRs and GitHub Actions release workflows</strong></p>
 

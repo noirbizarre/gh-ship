@@ -1,15 +1,15 @@
 # gh-ship — The GitHub Release Orchestrator — a gh CLI extension that orchestrates Release PRs and GitHub Actions release workflows
 #
-# Single crate, library + binary. The library (`src/lib.rs`) holds the engine;
-# the binary (`src/main.rs`) is a thin CLI over it, so integration tests can
-# exercise either. Cargo discovers both targets on its own.
+# Single crate, library (`src/lib.rs`) + binary (`src/main.rs`). Cargo discovers
+# both targets automatically. Runtime module ownership belongs to the project;
+# this manifest does not require the binary to delegate to the library.
 
 [package]
 name = "gh-ship"
 version = "0.1.0"
 edition = "2024"
-# The MSRV. Checked by the MSRV job in ci.yaml, which greps this very line — keep it
-# a plain literal. `rust-toolchain.toml` separately pins the channel to develop
+# The MSRV. Read as TOML by the MSRV job in ci.yaml.
+# `rust-toolchain.toml` separately pins the channel to develop
 # against; the two answer different questions.
 rust-version = "1.88"
 license = "MIT"
@@ -19,7 +19,6 @@ license = "MIT"
 # on, the PKGBUILD's `# Maintainer:` line.
 description = "The GitHub Release Orchestrator — a gh CLI extension that orchestrates Release PRs and GitHub Actions release workflows"
 repository = "https://github.com/noirbizarre/gh-ship"
-homepage = "https://noirbizarre.github.io/gh-ship/"
 documentation = "https://noirbizarre.github.io/gh-ship/"
 readme = "README.md"
 keywords = ["github", "release", "gh-extension", "cli", "release-automation"]
@@ -37,8 +36,9 @@ publish = false
 # is mapped by hand, from that same catalogue — one override per selected
 # target, so this list never drifts from the publish matrix.
 #
-# `pkg-fmt = "bin"`: the publish workflow uploads the raw executable, not an
-# archive — see publish-release.yaml's "Stage the asset" step.
+# `pkg-fmt = "bin"`: these URLs point at the raw executables the publish workflow
+# uploads, not at a release archive — see publish-release.yaml's "Build and stage
+# the asset" step.
 [package.metadata.binstall]
 pkg-fmt = "bin"
 
@@ -59,6 +59,14 @@ pkg-url = "{ repo }/releases/download/{ version }/gh-ship_{ version }_darwin-arm
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-url = "{ repo }/releases/download/{ version }/gh-ship_{ version }_windows-amd64.exe"
+
+# Keep line-number backtraces without full debugger information, reducing
+# compilation IO, link time and the size of dev/test outputs.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
 
 [profile.release]
 # Release binaries are cross-compiled once per tag and downloaded many times, so
@@ -82,24 +90,18 @@ strip = true
 # favour of the project if `git tpl update` ever touches it.
 
 [dependencies]
-# Errors & diagnostics. `thiserror` for typed errors inside the library,
-# `miette` to render them at the binary edge.
+# Errors & diagnostics. `thiserror` for typed errors, `miette` for the help
+# and codes they carry.
 thiserror = "2"
-miette = { version = "7", features = ["fancy"] }
+miette = "7"
 
 # CLI
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
-console = "0.16"
-demand = "2"
-
-# Configuration & serialisation
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+# Renders the diagnostics in the terminal, in place of miette's `fancy` feature.
+miette-console = "0.3"
+# Decides when help, errors and diagnostics are colored, from the options and the environment.
+console-colors = { version = "0.3", features = ["clap"] }
 
 [dev-dependencies]
-assert_cmd = "2"
-predicates = "3"
-tempfile = "3"
+# Add the test helpers the project needs, for example `cargo add --dev rstest`.
 insta = { version = "1", features = ["filters"] }
-rstest = "0.26"
-pretty_assertions = "1"
