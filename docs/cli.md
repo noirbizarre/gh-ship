@@ -52,7 +52,7 @@ variables cap how long they wait:
 | Variable | Default | Meaning |
 |---|---|---|
 | `SHIP_APPEAR_TIMEOUT` | `90` | Seconds to wait for a dispatched run to *appear*. |
-| `SHIP_RUN_TIMEOUT` | `3600` | Seconds to wait for a run to *finish*. |
+| `SHIP_RUN_TIMEOUT` | `3600` | Seconds to wait for a run to *finish*, including any [retries](configuration.md#retrying-a-failed-publish). |
 
 Both take a whole number of seconds. The appear timeout only covers the gap
 between dispatching and GitHub queueing the run, so it rarely needs touching.
@@ -388,7 +388,9 @@ $ gh ship release [--merge] [--no-wait]
 4. Creates the GitHub Release as a **draft**.
 5. Dispatches the publish workflow so it can attach assets — unless a run of it
    already succeeded for the tag, in which case it is skipped, or one is still in
-   flight, in which case that run is adopted and waited on.
+   flight, in which case that run is adopted and waited on. If the run fails, it
+   is re-run as configured by
+   [`retry_failed_jobs` and `retry`](configuration.md#retrying-a-failed-publish).
 6. Makes the release visible.
 
 !!! note "The tag is created before the release, deliberately"

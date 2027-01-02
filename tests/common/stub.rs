@@ -49,6 +49,14 @@ impl GhStub {
         self.set("STUB_RUN_STATUS", status)
             .set("STUB_RUN_CONCLUSION", conclusion)
     }
+    /// What successive `gh run view` calls report, as `attempt:status:conclusion`.
+    /// The last one repeats.
+    pub fn run_views(self, views: &[&str]) -> Self {
+        self.set("STUB_RUN_VIEWS", views.join(","))
+    }
+    pub fn rerun_error(self, message: &str) -> Self {
+        self.set("STUB_RERUN_ERROR", message)
+    }
     pub fn run_never_appears(self) -> Self {
         self.set("STUB_RUN_FOUND", "0")
     }

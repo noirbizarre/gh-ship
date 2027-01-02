@@ -78,7 +78,8 @@ use gh_ship::render;
 use gh_ship::style::Theme;
 
 use super::context::{
-    Context, dispatch_and_wait, report_nothing_to_release, wait_for_run, warn_legacy_ship_id,
+    Context, Retries, dispatch_and_find, report_nothing_to_release, wait_for_run,
+    warn_legacy_ship_id,
 };
 use super::short_sha;
 
@@ -395,6 +396,12 @@ fn create_release(ctx: &Context, artifact: &Artifact, tag: &str, target: &str) -
 /// reported and left alone, and the caller leaves the release a draft. A
 /// success already on record is still honoured: that is the path a later
 /// plain `gh ship release` takes to make the release visible.
+///
+/// # Retries
+///
+/// A run waited on here is re-run as `release.retry_failed_jobs` and
+/// `release.retry` allow, whether it was dispatched or adopted. `no_wait`
+/// returns before the outcome is known, so nothing is retried then.
 fn run_publish(
     ctx: &Context,
     workflow_name: &str,
@@ -403,6 +410,10 @@ fn run_publish(
 ) -> Result<PublishOutcome> {
     let theme = ctx.theme;
     let workflow = ctx.workflow(workflow_name);
+    let retries = Retries {
+        failed_jobs: ctx.config.release().retry_failed_jobs,
+        full: ctx.config.release().retry,
+    };
 
     let existing = run::list(&ctx.gh, &workflow, tag)?;
 
@@ -435,7 +446,7 @@ fn run_publish(
         if no_wait {
             return Ok(PublishOutcome::Pending);
         }
-        wait_for_run(ctx, &workflow, running)?;
+        wait_for_run(ctx, &workflow, running, retries)?;
         return Ok(PublishOutcome::Done);
     }
 
@@ -465,9 +476,10 @@ fn run_publish(
         return Ok(PublishOutcome::Pending);
     }
 
-    // The shared dispatch/find/wait helper does the reporting: a publish
+    // The shared dispatch/find/wait helpers do the reporting: a publish
     // that cross-compiles for an hour must look alive throughout, and it
     // must look the same as every other wait gh-ship does.
-    dispatch_and_wait(ctx, &workflow, tag, &inputs)?;
+    let found = dispatch_and_find(ctx, &workflow, tag, &inputs)?;
+    wait_for_run(ctx, &workflow, &found, retries)?;
     Ok(PublishOutcome::Done)
 }

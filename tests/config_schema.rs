@@ -120,6 +120,37 @@ fn publisher_input_modes_match_the_rust_model() {
 }
 
 #[test]
+fn retry_counts_match_the_rust_model() {
+    use gh_ship::config::Config;
+    for (setting, expected) in [
+        ("", Some((0, 0))),
+        ("release:\n  draft: true\n", Some((0, 0))),
+        ("release:\n  retry: 1\n", Some((0, 1))),
+        ("release:\n  retry_failed_jobs: 2\n", Some((2, 0))),
+        (
+            "release:\n  retry_failed_jobs: 2\n  retry: 1\n",
+            Some((2, 1)),
+        ),
+        ("release:\n  retry: -1\n", None),
+        ("release:\n  retry_failed_jobs: true\n", None),
+    ] {
+        let yaml = format!("version: 1\nworkflows:\n  prepare: prepare-release\n{setting}");
+        assert_eq!(check(&yaml).is_ok(), expected.is_some(), "{yaml}");
+        let parsed = Config::parse("ship.yml", &yaml);
+        assert_eq!(parsed.is_ok(), expected.is_some(), "{yaml}");
+        if let Some(expected) = expected {
+            let config = parsed.unwrap();
+            let release = config.release();
+            assert_eq!(
+                (release.retry_failed_jobs, release.retry),
+                expected,
+                "{yaml}"
+            );
+        }
+    }
+}
+
+#[test]
 fn every_documented_example_validates() {
     let schema = schema_source();
     let examples = schema["examples"].as_array().expect("schema has examples");

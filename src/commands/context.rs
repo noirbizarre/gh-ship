@@ -21,7 +21,7 @@ use gh_ship::cli::Cli;
 use gh_ship::config::Config;
 use gh_ship::detect::{self, Detected, Origin};
 use gh_ship::gh::repo::{self, Repository};
-use gh_ship::gh::run::{self, Run};
+use gh_ship::gh::run::{self, Deadline, Run};
 use gh_ship::gh::workflow::WorkflowRef;
 use gh_ship::gh::{Gh, workflow};
 use gh_ship::logger;
@@ -255,6 +255,20 @@ pub(crate) fn dispatch_and_wait(
     branch: &str,
     inputs: &[(&str, String)],
 ) -> Result<Run> {
+    let found = dispatch_and_find(ctx, workflow, branch, inputs)?;
+    // No retries: re-running a prepare would push its commit again on a staging
+    // branch that already carries the one from the failed attempt.
+    wait_for_run(ctx, workflow, &found, Retries::default())
+}
+
+/// Dispatch a workflow on a ref and find the run it created, without waiting
+/// for that run to finish.
+pub(crate) fn dispatch_and_find(
+    ctx: &Context,
+    workflow: &WorkflowRef,
+    branch: &str,
+    inputs: &[(&str, String)],
+) -> Result<Run> {
     let theme = ctx.theme;
 
     eprintln!(
@@ -269,8 +283,7 @@ pub(crate) fn dispatch_and_wait(
 
     let found = find_run(ctx, workflow, branch, &known)?;
     eprintln!("{}", logger::detail_url(theme, "run", &found.url));
-
-    wait_for_run(ctx, workflow, &found)
+    Ok(found)
 }
 
 /// Tell the user their workflow is running on a compatibility shim.
@@ -320,7 +333,25 @@ pub(crate) fn find_run(
     Ok(found)
 }
 
-pub(crate) fn wait_for_run(ctx: &Context, workflow: &WorkflowRef, found: &Run) -> Result<Run> {
+/// How many times a failed run may be re-run. The default is never.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Retries {
+    /// Re-runs of the failed jobs only.
+    pub failed_jobs: u32,
+    /// Re-runs of the entire workflow.
+    pub full: u32,
+}
+
+/// Wait for a run to succeed, re-running it while `retries` allows.
+///
+/// The failed jobs are re-run first, since that keeps the work that succeeded;
+/// the entire workflow is re-run only once that was not enough.
+pub(crate) fn wait_for_run(
+    ctx: &Context,
+    workflow: &WorkflowRef,
+    found: &Run,
+    retries: Retries,
+) -> Result<Run> {
     let theme = ctx.theme;
     eprintln!(
         "{}",
@@ -350,8 +381,55 @@ pub(crate) fn wait_for_run(ctx: &Context, workflow: &WorkflowRef, found: &Run) -
         );
     }
 
+    let deadline = Deadline::after(timeout);
+    let mut current = found.clone();
+    let mut retried = 0;
+    loop {
+        let finished = wait_until_finished(ctx, workflow, &current, deadline)?;
+        if finished.succeeded() {
+            eprintln!("{}", logger::ok(theme, &format!("{workflow} succeeded")));
+            return Ok(finished);
+        }
+
+        let failure = finished.failure(workflow);
+        if !finished.is_retryable() || retried >= retries.failed_jobs.saturating_add(retries.full) {
+            return Err(failure.into());
+        }
+
+        let failed_only = retried < retries.failed_jobs;
+        let progress = if failed_only {
+            format!("failed jobs ({}/{})", retried + 1, retries.failed_jobs)
+        } else {
+            let attempt = retried - retries.failed_jobs + 1;
+            format!("entire workflow ({attempt}/{})", retries.full)
+        };
+        eprintln!("{}", logger::warn(theme, &failure.to_string()));
+        eprintln!("{}", logger::action(theme, "retrying", &progress));
+
+        if let Err(err) = run::rerun(&ctx.gh, &finished, failed_only) {
+            // The publish failure is what the user has to fix. Raising this
+            // error instead would hide it, along with the link to the run.
+            eprintln!(
+                "{}",
+                logger::warn(theme, &format!("could not re-run `{workflow}`: {err}"))
+            );
+            return Err(failure.into());
+        }
+        current = run::find_attempt(&ctx.gh, workflow, &finished, run::appear_timeout())?;
+        retried += 1;
+    }
+}
+
+/// Wait for one attempt of a run to finish, reporting its progress.
+fn wait_until_finished(
+    ctx: &Context,
+    workflow: &WorkflowRef,
+    run: &Run,
+    deadline: Deadline,
+) -> Result<Run> {
+    let theme = ctx.theme;
     let mut last_status = String::new();
-    let finished = run::wait(&ctx.gh, workflow, found, timeout, |elapsed, current| {
+    let finished = run::wait(&ctx.gh, workflow, run, deadline, |elapsed, current| {
         // Report on transitions rather than on every poll: a status
         // line per two seconds is noise, a line per state change is
         // information.
@@ -368,8 +446,6 @@ pub(crate) fn wait_for_run(ctx: &Context, workflow: &WorkflowRef, found: &Run) -
             );
         }
     })?;
-
-    eprintln!("{}", logger::ok(theme, &format!("{workflow} succeeded")));
     Ok(finished)
 }
 

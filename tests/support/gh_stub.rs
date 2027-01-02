@@ -54,8 +54,19 @@ fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .map(|pair| pair[1].as_str())
 }
 fn run(repo: &str, id: u64, branch: &str, status: &str, conclusion: &str, event: &str) -> String {
+    run_attempt(repo, id, branch, status, conclusion, event, "1")
+}
+fn run_attempt(
+    repo: &str,
+    id: u64,
+    branch: &str,
+    status: &str,
+    conclusion: &str,
+    event: &str,
+    attempt: &str,
+) -> String {
     format!(
-        r#"{{"databaseId":{id},"displayTitle":"prepare-release","status":{},"conclusion":{},"url":"https://github.com/{repo}/actions/runs/{id}","headBranch":{},"event":{}}}"#,
+        r#"{{"databaseId":{id},"displayTitle":"prepare-release","status":{},"conclusion":{},"url":"https://github.com/{repo}/actions/runs/{id}","headBranch":{},"event":{},"attempt":{attempt}}}"#,
         quote(status),
         quote(conclusion),
         quote(branch),
@@ -198,17 +209,41 @@ fn main() {
             }
             println!("[{}]", runs.join(","));
         }
-        "run view" => println!(
-            "{}",
-            run(
-                &repo,
-                arg(2).parse().unwrap_or(42),
-                "release/next",
-                &var("STUB_RUN_STATUS", "completed"),
-                &var("STUB_RUN_CONCLUSION", "success"),
-                "workflow_dispatch"
-            )
-        ),
+        "run view" => {
+            // One `attempt:status:conclusion` per call, the last one repeating.
+            let script = var("STUB_RUN_VIEWS", "");
+            let views: Vec<&str> = script.split(',').filter(|v| !v.is_empty()).collect();
+            let default = format!(
+                "1:{}:{}",
+                var("STUB_RUN_STATUS", "completed"),
+                var("STUB_RUN_CONCLUSION", "success")
+            );
+            let view = if views.is_empty() {
+                default.as_str()
+            } else {
+                let n = count(&format!("{log}.views")) as usize;
+                views[n.min(views.len()) - 1]
+            };
+            let fields: Vec<&str> = view.split(':').collect();
+            println!(
+                "{}",
+                run_attempt(
+                    &repo,
+                    arg(2).parse().unwrap_or(42),
+                    "release/next",
+                    fields[1],
+                    fields[2],
+                    "workflow_dispatch",
+                    fields[0],
+                )
+            );
+        }
+        "run rerun" => {
+            let error = var("STUB_RERUN_ERROR", "");
+            if !error.is_empty() {
+                fail(&error, 1)
+            }
+        }
         "run download" => {
             let artifact = var("STUB_ARTIFACT", "");
             if artifact.is_empty() {
