@@ -874,12 +874,22 @@ fn publishing_repo(stub: GhStub) -> Repo {
 }
 
 fn publishing_repo_with_input(stub: GhStub, input: Option<&str>) -> Repo {
-    let mut config =
-        "version: 1\nworkflows:\n  prepare: prepare-release\n  publish: publish-release\n"
-            .to_string();
-    if let Some(input) = input {
-        config.push_str(&format!("release:\n  publish_input: {input}\n"));
-    }
+    let release = input.map(|input| format!("release:\n  publish_input: {input}\n"));
+    publishing_repo_with_release(stub, &release.unwrap_or_default())
+}
+
+fn retrying_repo(stub: GhStub, retry_failed_jobs: u32, retry: u32) -> Repo {
+    publishing_repo_with_release(
+        stub,
+        &format!("release:\n  retry_failed_jobs: {retry_failed_jobs}\n  retry: {retry}\n"),
+    )
+}
+
+/// `release` is the YAML of the `release` section, or empty to omit it.
+fn publishing_repo_with_release(stub: GhStub, release: &str) -> Repo {
+    let config = format!(
+        "version: 1\nworkflows:\n  prepare: prepare-release\n  publish: publish-release\n{release}"
+    );
     let body = format!("Notes\n\n<!-- ship:artifact\n{CHANGED_ARTIFACT}\n-->");
     let repo = Repo::new(
         &config,
@@ -1272,6 +1282,227 @@ fn release_no_wait_without_a_publish_workflow_still_undrafts() {
         "{:?}",
         repo.stub.calls()
     );
+}
+
+/// The `gh run rerun` calls, in order, without the trailing `--repo`.
+fn reruns(repo: &Repo) -> Vec<String> {
+    repo.stub
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("run rerun"))
+        .map(|call| call.split(" --repo").next().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_failed_publish_is_not_retried_by_default() {
+    let repo = publishing_repo(GhStub::new().run_status("completed", "failure"));
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 1, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo), Vec::<String>::new());
+}
+
+#[test]
+fn failed_jobs_are_retried_before_the_entire_workflow() {
+    let repo = retrying_repo(
+        GhStub::new()
+            .run_status("completed", "failure")
+            .run_views(&[
+                "2:completed:failure",
+                "3:completed:timed_out",
+                "4:completed:success",
+            ]),
+        2,
+        1,
+    );
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 0, "{}", out.diagnostics());
+    assert_eq!(
+        reruns(&repo),
+        [
+            "run rerun 42 --failed",
+            "run rerun 42 --failed",
+            "run rerun 42"
+        ]
+    );
+    for progress in [
+        "failed jobs (1/2)",
+        "failed jobs (2/2)",
+        "entire workflow (1/1)",
+    ] {
+        assert!(
+            out.diagnostics().contains(progress),
+            "missing {progress}: {}",
+            out.diagnostics()
+        );
+    }
+    assert!(repo.stub.called_with(&["release edit", "--draft=false"]));
+}
+
+#[test]
+fn retry_alone_reruns_the_entire_workflow() {
+    let repo = retrying_repo(
+        GhStub::new()
+            .run_status("completed", "failure")
+            .run_views(&["2:completed:success"]),
+        0,
+        3,
+    );
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 0, "{}", out.diagnostics());
+    assert_eq!(
+        reruns(&repo),
+        ["run rerun 42"],
+        "a success ends the retries"
+    );
+}
+
+#[test]
+fn a_publish_that_exhausts_its_retries_leaves_the_release_a_draft() {
+    let repo = retrying_repo(
+        GhStub::new()
+            .run_status("completed", "failure")
+            .run_views(&["2:completed:failure", "3:completed:failure"]),
+        1,
+        1,
+    );
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 1, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo), ["run rerun 42 --failed", "run rerun 42"]);
+    assert!(
+        out.diagnostics().contains("actions/runs/42"),
+        "{}",
+        out.diagnostics()
+    );
+    assert!(!repo.stub.called_with(&["release edit", "--draft=false"]));
+}
+
+/// Someone stopped it; restarting it would override them.
+#[test]
+fn a_cancelled_publish_is_not_retried() {
+    let repo = retrying_repo(GhStub::new().run_status("completed", "cancelled"), 1, 1);
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 1, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo), Vec::<String>::new());
+}
+
+#[test]
+fn an_adopted_publish_run_is_retried_too() {
+    let repo = retrying_repo(
+        GhStub::new()
+            .existing_run("in_progress", "")
+            .run_views(&["1:completed:failure", "2:completed:success"]),
+        1,
+        0,
+    );
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 0, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo), ["run rerun 41 --failed"]);
+    assert!(!repo.stub.called_with(&["workflow run"]));
+}
+
+/// Just after a re-run is requested, GitHub still reports the old failure.
+#[test]
+fn the_previous_attempt_is_not_mistaken_for_the_result_of_a_retry() {
+    let repo = retrying_repo(
+        GhStub::new()
+            .run_status("completed", "failure")
+            .run_views(&["1:completed:failure", "2:completed:success"]),
+        1,
+        0,
+    );
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 0, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo).len(), 1);
+}
+
+#[test]
+fn a_rerun_that_never_starts_is_reported() {
+    let repo = retrying_repo(
+        GhStub::new()
+            .run_status("completed", "failure")
+            .run_views(&["1:completed:failure"]),
+        1,
+        0,
+    )
+    .with_env("SHIP_APPEAR_TIMEOUT", "0");
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 1, "{}", out.diagnostics());
+    assert!(
+        out.diagnostics().contains("no new attempt appeared"),
+        "{}",
+        out.diagnostics()
+    );
+}
+
+/// Were the timeout restarted for each attempt, the second one would have time
+/// to reach its success here.
+#[test]
+fn every_attempt_shares_one_run_timeout() {
+    let repo = retrying_repo(
+        GhStub::new().run_status("in_progress", "").run_views(&[
+            "1:completed:failure",
+            "2:in_progress:",
+            "2:in_progress:",
+            "2:completed:success",
+        ]),
+        1,
+        0,
+    )
+    .with_env("SHIP_RUN_TIMEOUT", "3");
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 75, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo).len(), 1);
+}
+
+#[test]
+fn a_refused_rerun_still_reports_the_publish_failure() {
+    let repo = retrying_repo(
+        GhStub::new()
+            .run_status("completed", "failure")
+            .rerun_error("HTTP 403: Resource not accessible by integration"),
+        2,
+        2,
+    );
+    let out = repo.ship(&["release"]);
+
+    assert_eq!(out.code, 1, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo).len(), 1, "a refusal will not change its mind");
+    for expected in ["could not re-run", "HTTP 403", "actions/runs/42"] {
+        assert!(
+            out.diagnostics().contains(expected),
+            "missing {expected}: {}",
+            out.diagnostics()
+        );
+    }
+}
+
+#[test]
+fn release_no_wait_never_retries() {
+    let repo = retrying_repo(GhStub::new().run_status("completed", "failure"), 1, 1);
+    let out = repo.ship(&["release", "--no-wait"]);
+
+    assert_eq!(out.code, 0, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo), Vec::<String>::new());
+}
+
+/// The retry settings are for publishing: a prepare pushes commits.
+#[test]
+fn a_failed_prepare_is_not_retried() {
+    let repo = retrying_repo(GhStub::new().run_status("completed", "failure"), 1, 1);
+    let out = repo.ship(&["preview"]);
+
+    assert_eq!(out.code, 1, "{}", out.diagnostics());
+    assert_eq!(reruns(&repo), Vec::<String>::new());
 }
 
 #[test]

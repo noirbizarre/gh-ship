@@ -284,6 +284,15 @@ pub struct ReleaseConfig {
     /// publish workflow upload assets to the release *before* anyone
     /// subscribed to the repository is notified about it.
     pub draft: bool,
+
+    /// How many times to re-run only the failed jobs of a failed publish run.
+    ///
+    /// Spent before [`ReleaseConfig::retry`]: it keeps the jobs that already
+    /// succeeded, so it is the cheaper of the two.
+    pub retry_failed_jobs: u32,
+
+    /// How many times to re-run a failed publish run entirely.
+    pub retry: u32,
 }
 
 /// The explicitly selected publish workflow input contract.
@@ -332,6 +341,9 @@ impl Default for ReleaseConfig {
         Self {
             draft: true,
             publish_input: PublisherInput::default(),
+            // Opt-in: a publish workflow is not necessarily safe to run twice.
+            retry_failed_jobs: 0,
+            retry: 0,
         }
     }
 }

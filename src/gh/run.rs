@@ -79,7 +79,7 @@ const POLL_MAX: Duration = Duration::from_secs(15);
 ///
 /// One constant rather than a literal per call site: `list` and `view` must
 /// agree, since both deserialize into [`Run`].
-const RUN_FIELDS: &str = "databaseId,displayTitle,status,conclusion,url,headBranch,event";
+const RUN_FIELDS: &str = "databaseId,displayTitle,status,conclusion,url,headBranch,event,attempt";
 
 /// The `event` value GitHub reports for a run gh-ship started itself.
 const DISPATCH_EVENT: &str = "workflow_dispatch";
@@ -103,6 +103,10 @@ pub struct Run {
     /// started; used to ignore runs the same workflow started for itself.
     #[serde(default)]
     pub event: String,
+    /// Which attempt the other fields describe. A re-run keeps the run id and
+    /// increments this, so it is all that tells a new result from the old one.
+    #[serde(default)]
+    pub attempt: u64,
 }
 
 impl Run {
@@ -119,6 +123,52 @@ impl Run {
     /// Whether the run was started through the API, as gh-ship starts them.
     pub fn is_dispatched(&self) -> bool {
         self.event == DISPATCH_EVENT
+    }
+
+    /// Whether the run ended in a way that running it again might fix.
+    ///
+    /// `cancelled` is excluded because someone may have stopped the run on
+    /// purpose, and restarting it would override them.
+    pub fn is_retryable(&self) -> bool {
+        self.is_finished() && matches!(self.conclusion.as_str(), "failure" | "timed_out")
+    }
+
+    /// The error describing a run that finished without succeeding.
+    pub fn failure(&self, workflow: &WorkflowRef) -> RunError {
+        RunError::Failed {
+            workflow: workflow.to_string(),
+            conclusion: if self.conclusion.is_empty() {
+                "unknown".into()
+            } else {
+                self.conclusion.clone()
+            },
+            url: self.url.clone(),
+        }
+    }
+}
+
+/// When to stop waiting for a run, however many attempts it takes.
+///
+/// Carried across re-runs rather than restarted for each, so that retrying
+/// never makes a command outlast `SHIP_RUN_TIMEOUT` — callers size their job
+/// timeout and their token lifetime on it.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadline {
+    started: Instant,
+    timeout: Duration,
+}
+
+impl Deadline {
+    /// A deadline `timeout` from now.
+    pub fn after(timeout: Duration) -> Self {
+        Self {
+            started: Instant::now(),
+            timeout,
+        }
+    }
+
+    fn expired(&self) -> bool {
+        self.started.elapsed() >= self.timeout
     }
 }
 
@@ -154,6 +204,17 @@ pub enum RunError {
         )
     )]
     Timeout {
+        workflow: String,
+        timeout: Duration,
+        url: String,
+    },
+
+    #[error("re-ran `{workflow}`, but no new attempt appeared within {}s", timeout.as_secs())]
+    #[diagnostic(
+        code(ship::run::rerun_not_found),
+        help("check whether the run restarted at {url}, then re-run this command")
+    )]
+    RerunNotFound {
         workflow: String,
         timeout: Duration,
         url: String,
@@ -296,15 +357,65 @@ pub fn snapshot(gh: &Gh, workflow: &WorkflowRef, branch: &str) -> HashSet<u64> {
         .unwrap_or_default()
 }
 
-/// Poll a known run until it reaches a terminal state.
+/// Ask GitHub to run a finished run again, entirely or only its failed jobs.
 ///
-/// As with [`find`], a transient API blip is absorbed by [`Gh`] rather than
+/// The run keeps its id, its ref and its commit, so what gets published is
+/// still what was tagged. GitHub answers before the new attempt is visible:
+/// follow with [`find_attempt`].
+pub fn rerun(gh: &Gh, run: &Run, failed_only: bool) -> Result<(), GhError> {
+    let id = run.id.to_string();
+    let mut args = vec!["run", "rerun", id.as_str()];
+    if failed_only {
+        args.push("--failed");
+    }
+    gh.run_scoped(&args).map(|_| ())
+}
+
+/// Poll until the re-run of `previous` is visible.
+///
+/// Until then GitHub keeps reporting the previous attempt, finished and
+/// failed. Taking that for the result would spend every retry within seconds
+/// while the first re-run is still starting.
+pub fn find_attempt(
+    gh: &Gh,
+    workflow: &WorkflowRef,
+    previous: &Run,
+    timeout: Duration,
+) -> Result<Run, RunError> {
+    let started = Instant::now();
+    let mut interval = POLL_MIN;
+
+    loop {
+        let current = view(gh, previous.id)?;
+        if current.attempt > previous.attempt {
+            return Ok(current);
+        }
+
+        if started.elapsed() >= timeout {
+            return Err(RunError::RerunNotFound {
+                workflow: workflow.to_string(),
+                timeout,
+                url: previous.url.clone(),
+            });
+        }
+
+        std::thread::sleep(interval);
+        interval = backoff(interval);
+    }
+}
+
+/// Poll a known run until it reaches a terminal state, successful or not.
+///
+/// A failed run is returned rather than raised, because the caller may want
+/// to re-run it; [`Run::failure`] turns it into an error.
+///
+/// As with [`find_new`], a transient API blip is absorbed by [`Gh`] rather than
 /// aborting the wait.
 pub fn wait(
     gh: &Gh,
     workflow: &WorkflowRef,
     run: &Run,
-    timeout: Duration,
+    deadline: Deadline,
     mut on_wait: impl FnMut(Duration, &Run),
 ) -> Result<Run, RunError> {
     let started = Instant::now();
@@ -313,24 +424,13 @@ pub fn wait(
 
     loop {
         if current.is_finished() {
-            if current.succeeded() {
-                return Ok(current);
-            }
-            return Err(RunError::Failed {
-                workflow: workflow.to_string(),
-                conclusion: if current.conclusion.is_empty() {
-                    "unknown".into()
-                } else {
-                    current.conclusion.clone()
-                },
-                url: current.url.clone(),
-            });
+            return Ok(current);
         }
 
-        if started.elapsed() >= timeout {
+        if deadline.expired() {
             return Err(RunError::Timeout {
                 workflow: workflow.to_string(),
-                timeout,
+                timeout: deadline.timeout,
                 url: current.url.clone(),
             });
         }
@@ -417,6 +517,7 @@ mod tests {
             url: String::new(),
             head_branch: "release/next".into(),
             event: "workflow_dispatch".into(),
+            attempt: 1,
         };
         assert!(!queued.is_finished());
         assert!(!queued.succeeded());
@@ -531,6 +632,20 @@ mod tests {
             url: String::new(),
             head_branch: "main".into(),
             event: event.into(),
+            attempt: 1,
+        }
+    }
+
+    #[test]
+    fn a_cancelled_run_is_never_retried() {
+        let ended = |conclusion: &str| Run {
+            conclusion: conclusion.into(),
+            ..run_at(1, "workflow_dispatch")
+        };
+        assert!(ended("failure").is_retryable());
+        assert!(ended("timed_out").is_retryable());
+        for conclusion in ["cancelled", "success", "startup_failure", ""] {
+            assert!(!ended(conclusion).is_retryable(), "{conclusion}");
         }
     }
 

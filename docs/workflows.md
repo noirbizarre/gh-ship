@@ -690,7 +690,8 @@ Things to know:
   while the build runs, so build time is no longer bound to the token lifetime.
 - **A failed publish run is skipped, not retried.** The `conclusion == 'success'`
   guard keeps the second job from running; the failure is visible on the publish
-  run itself. Re-running that run from the GitHub UI fires `workflow_run` again
+  run itself. [`retry_failed_jobs` and `retry`](configuration.md#retrying-a-failed-publish)
+  have no effect with `--no-wait`. Re-running that run from the GitHub UI fires `workflow_run` again
   once it succeeds, and the release is then made visible.
 - **`--no-wait` or exit code 75?** Waiting with a lowered `SHIP_RUN_TIMEOUT`
   exits with [code `75`](cli.md#exit-codes) when the run is still in flight, and

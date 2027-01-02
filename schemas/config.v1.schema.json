@@ -125,6 +125,18 @@
           "description": "Create the release as a draft, then publish it once the publish workflow succeeds. This is the default because it is the only ordering that lets the publish workflow attach assets before anyone watching the repository is notified.",
           "type": "boolean",
           "default": true
+        },
+        "retry_failed_jobs": {
+          "description": "How many times to re-run only the failed jobs, and the jobs that depend on them, when the publish workflow fails. Used before retry.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "retry": {
+          "description": "How many times to re-run the entire publish workflow when it fails. Used once retry_failed_jobs is exhausted.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
         }
       },
       "additionalProperties": false
